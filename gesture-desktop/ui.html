@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<title>Gesture Mouse</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&display=swap');
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --cyan:   #00f5ff;
+  --green:  #39ff14;
+  --orange: #ff6b00;
+  --purple: #c400ff;
+  --red:    #ff2050;
+  --dark:   #030b10;
+}
+
+html, body {
+  width: 100%; height: 100%;
+  background: var(--dark);
+  font-family: 'Share Tech Mono', monospace;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* scanlines */
+body::after {
+  content: ''; position: fixed; inset: 0; z-index: 9000; pointer-events: none;
+  background: repeating-linear-gradient(0deg,
+    transparent, transparent 2px,
+    rgba(0,0,0,.08) 2px, rgba(0,0,0,.08) 4px
+  );
+}
+
+/* dot grid */
+.grid {
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background-image:
+    linear-gradient(rgba(0,245,255,.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0,245,255,.03) 1px, transparent 1px);
+  background-size: 52px 52px;
+}
+
+/* ── HUD PANELS ── */
+.hud {
+  position: fixed; z-index: 5000;
+  background: rgba(3,11,16,.92);
+  backdrop-filter: blur(10px);
+  padding: 14px 18px; border-radius: 4px;
+}
+.htitle {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 9px; letter-spacing: 3px;
+  color: var(--cyan); text-shadow: 0 0 8px var(--cyan);
+  text-transform: uppercase; margin-bottom: 10px;
+}
+.hrow { display: flex; justify-content: space-between; gap: 20px; font-size: 10px; margin: 3px 0; }
+.hl { color: #1e4450; }
+.hv { color: var(--cyan); min-width: 64px; text-align: right; }
+
+#hud-l { top: 20px; left: 20px; min-width: 215px; }
+#hud-r { top: 20px; right: 20px; min-width: 195px; }
+
+#gest-name {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 20px; font-weight: 900;
+  color: var(--green); letter-spacing: 2px;
+  text-shadow: 0 0 16px var(--green);
+  margin: 6px 0 4px; min-height: 28px;
+  transition: color .12s, text-shadow .12s;
+}
+.fps-bg   { background: rgba(0,245,255,.06); height: 3px; border-radius: 2px; overflow: hidden; margin-top: 5px; }
+.fps-fill { height: 100%; background: var(--cyan); border-radius: 2px; transition: width .1s; box-shadow: 0 0 5px var(--cyan); }
+
+/* ── STATUS ── */
+#status {
+  position: fixed; bottom: 20px; left: 20px; z-index: 8000;
+  font-size: 10px; letter-spacing: 2px;
+  display: flex; align-items: center; gap: 8px;
+}
+.sdot { width: 7px; height: 7px; border-radius: 50%; background: #ff2020; animation: blink 1s infinite; }
+.sdot.on { background: var(--green); animation: none; box-shadow: 0 0 8px var(--green); }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:.15} }
+
+/* ── HINTS ── */
+#hints {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+  z-index: 8000; font-size: 9px; letter-spacing: 1px;
+  color: #162830; text-align: center; white-space: nowrap;
+}
+
+/* ── RIPPLE ── */
+.ripple {
+  position: fixed; border-radius: 50%; pointer-events: none; z-index: 9998;
+  
+  transform: translate(-50%,-50%) scale(0);
+  animation: rip .45s ease-out forwards;
+}
+.ripple.right  { background: rgba(196,0,255,.35); }
+.ripple.double { background: rgba(255,107,0,.35); }
+@keyframes rip { to { transform: translate(-50%,-50%) scale(5); opacity: 0; } }
+
+/* ── SCROLL FLASH ── */
+#scroll-flash {
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
+  z-index: 9997; pointer-events: none;
+  font-family: 'Orbitron', sans-serif; font-size: 40px; font-weight: 900;
+  color: var(--cyan); text-shadow: 0 0 30px var(--cyan);
+  opacity: 0; transition: opacity .15s;
+}
+#scroll-flash.show { opacity: 1; }
+
+/* ── PAUSED ── */
+#paused {
+  position: fixed; inset: 0; z-index: 9500; pointer-events: none;
+  display: none; align-items: center; justify-content: center;
+  background: rgba(3,11,16,.55);
+}
+#paused.show { display: flex; }
+#paused span {
+  font-family: 'Orbitron', sans-serif; font-size: 28px; font-weight: 900;
+  color: var(--orange); text-shadow: 0 0 30px var(--orange); letter-spacing: 6px;
+}
+
+/* ── CENTER GESTURE GUIDE ── */
+#guide {
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
+  z-index: 50; pointer-events: none;
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 32px;
+}
+.gc { text-align: center; }
+.gc .gi { font-size: 36px; margin-bottom: 6px; }
+.gc .gn {
+  font-family: 'Orbitron', sans-serif; font-size: 8px;
+  letter-spacing: 2px; color: var(--cyan); margin-bottom: 3px;
+}
+.gc .gd { font-size: 8px; color: #1e4450; letter-spacing: 1px; }
+
+/* ── MINIMIZED NOTE ── */
+#min-note {
+  position: fixed; bottom: 50px; left: 50%; transform: translateX(-50%);
+  z-index: 8000; font-size: 9px; letter-spacing: 1px;
+  color: #1a3a40; text-align: center; white-space: nowrap;
+}
+</style>
+</head>
+<body>
+
+<div class="grid"></div>
+
+<!-- HUD left — telemetry -->
+<div class="hud" id="hud-l">
+  <div class="htitle">TELEMETRY</div>
+  <div class="hrow"><span class="hl">TRACK FPS</span><span class="hv" id="v-fps">--</span></div>
+  <div class="fps-bg"><div class="fps-fill" id="fps-fill" style="width:0%"></div></div>
+  <div class="hrow" style="margin-top:8px"><span class="hl">ENGINE</span><span class="hv" id="v-engine" style="color:var(--orange)">LOADING…</span></div>
+  <div class="hrow"><span class="hl">SCREEN X</span><span class="hv" id="v-x">--</span></div>
+  <div class="hrow"><span class="hl">SCREEN Y</span><span class="hv" id="v-y">--</span></div>
+  <div class="hrow"><span class="hl">CONFIDENCE</span><span class="hv" id="v-conf">--</span></div>
+  <div class="hrow"><span class="hl">MINIMIZED</span><span class="hv" style="color:var(--green)">WORKS ✓</span></div>
+</div>
+
+<!-- HUD right — gesture -->
+<div class="hud" id="hud-r">
+  <div class="htitle">GESTURE</div>
+  <div id="gest-name">NONE</div>
+  <div class="hrow"><span class="hl">FINGERS UP</span><span class="hv" id="v-fin">--</span></div>
+  <div class="hrow"><span class="hl">ACTION</span><span class="hv" id="v-act" style="color:var(--green)">IDLE</span></div>
+  <div class="hrow"><span class="hl">CLICKS</span><span class="hv" id="v-clicks">0</span></div>
+  <div class="hrow"><span class="hl">DBL CLICKS</span><span class="hv" id="v-dbl">0</span></div>
+</div>
+
+<!-- Center gesture guide -->
+<div id="guide">
+  <div class="gc">
+    <div class="gi">☝️</div>
+    <div class="gn">POINT</div>
+    <div class="gd">Left click</div>
+  </div>
+  <div class="gc">
+    <div class="gi">🤟</div>
+    <div class="gn">3 FINGERS</div>
+    <div class="gd">Double click</div>
+  </div>
+  <div class="gc">
+    <div class="gi">✌️</div>
+    <div class="gn">PEACE</div>
+    <div class="gd">Right click</div>
+  </div>
+  <div class="gc">
+    <div class="gi">🖐️</div>
+    <div class="gn">OPEN</div>
+    <div class="gd">Move only</div>
+  </div>
+  <div class="gc">
+    <div class="gi">👊</div>
+    <div class="gn">FIST</div>
+    <div class="gd">Drag</div>
+  </div>
+  <div class="gc">
+    <div class="gi">👍</div>
+    <div class="gn">THUMB UP</div>
+    <div class="gd">Scroll up</div>
+  </div>
+  <div class="gc">
+    <div class="gi">👎</div>
+    <div class="gn">THUMB DOWN</div>
+    <div class="gd">Scroll down</div>
+  </div>
+  <div class="gc">
+    <div class="gi">✋</div>
+    <div class="gn">IDLE</div>
+    <div class="gd">No action</div>
+  </div>
+</div>
+
+<!-- Scroll flash -->
+<div id="scroll-flash">↑</div>
+
+<!-- Paused overlay -->
+<div id="paused"><span>⏸ PAUSED</span></div>
+
+<!-- Status -->
+<div id="status">
+  <div class="sdot" id="sdot"></div>
+  <span id="stxt">WAITING FOR HAND TRACKING ENGINE…</span>
+</div>
+
+<!-- Key hints -->
+<div id="hints">[ P ] PAUSE &nbsp;·&nbsp; [ Q ] QUIT</div>
+<div id="min-note">Minimize this window — hand gesture keeps controlling your mouse</div>
+
+<script>
+const { ipcRenderer } = require('electron');
+
+let scrW = window.screen.width;
+let scrH = window.screen.height;
+ipcRenderer.invoke('get-screen-size').then(s => { scrW = s.width; scrH = s.height; });
+
+let paused       = false;
+let clickCount   = 0;
+let dblCount     = 0;
+let actionTimer  = null;
+let scrollTimer  = null;
+
+/* Gesture display colors */
+const GC = {
+  POINT:      '#39ff14',
+  THREE:      '#ff6b00',
+  PEACE:      '#c400ff',
+  OPEN:       '#00f5ff',
+  FIST:       '#ff6b00',
+  THUMB_UP:   '#00f5ff',
+  THUMB_DOWN: '#00f5ff',
+  IDLE:       '#1e4450',
+  NONE:       '#1e4450',
+};
+
+/* Gesture display labels */
+const GL = {
+  POINT:      '☝ POINT',
+  THREE:      '🤟 THREE',
+  PEACE:      '✌ PEACE',
+  OPEN:       '🖐 OPEN',
+  FIST:       '👊 FIST',
+  THUMB_UP:   '👍 THUMB UP',
+  THUMB_DOWN: '👎 THUMB DOWN',
+  IDLE:       'IDLE',
+  NONE:       'NONE',
+};
+
+/* Convert real screen coords → this preview window */
+function toPreview(sx, sy) {
+  return {
+    x: (sx / scrW) * innerWidth,
+    y: (sy / scrH) * innerHeight
+  };
+}
+
+/* Ripple effect */
+function ripple(sx, sy, type = 'left') {
+  const p  = toPreview(sx, sy);
+  const el = document.createElement('div');
+  el.className = 'ripple' + (type === 'right' ? ' right' : type === 'double' ? ' double' : '');
+  el.style.cssText = `left:${p.x}px;top:${p.y}px;width:34px;height:34px;`;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 500);
+}
+
+/* Action label */
+function setAction(txt, color = 'var(--green)') {
+  const el = document.getElementById('v-act');
+  el.textContent = txt;
+  el.style.color = color;
+  clearTimeout(actionTimer);
+  actionTimer = setTimeout(() => {
+    el.textContent = 'IDLE';
+    el.style.color = 'var(--green)';
+  }, 900);
+}
+
+/* ── Receive tracking data from worker (via main) ── */
+ipcRenderer.on('ui-data', (_, d) => {
+  const on = d.handOn;
+
+  document.getElementById('sdot').classList.toggle('on', on);
+  document.getElementById('stxt').textContent   = on ? 'TRACKING ACTIVE' : 'NO HAND DETECTED';
+  document.getElementById('v-fps').textContent  = d.fps + ' Hz';
+  document.getElementById('fps-fill').style.width = Math.min(d.fps / 60 * 100, 100) + '%';
+  document.getElementById('v-conf').textContent = on ? (d.conf * 100).toFixed(0) + '%' : '--';
+  document.getElementById('v-fin').textContent  = on ? d.fingersUp + '/4' : '--';
+  document.getElementById('v-engine').textContent = on ? 'ACTIVE' : 'WAITING';
+  document.getElementById('v-engine').style.color  = on ? 'var(--green)' : 'var(--orange)';
+
+  if (d.x) document.getElementById('v-x').textContent = d.x + 'px';
+  if (d.y) document.getElementById('v-y').textContent = d.y + 'px';
+
+  const gn  = document.getElementById('gest-name');
+  const col = GC[d.gesture] || '#1e4450';
+  gn.textContent       = GL[d.gesture] || d.gesture;
+  gn.style.color       = col;
+  gn.style.textShadow  = `0 0 16px ${col}`;
+
+  // Show drag action
+  if (d.gesture === 'FIST')       setAction('DRAGGING',    'var(--orange)');
+  if (d.gesture === 'THUMB_UP')   setAction('SCROLL UP',   'var(--cyan)');
+  if (d.gesture === 'THUMB_DOWN') setAction('SCROLL DOWN', 'var(--cyan)');
+});
+
+/* ── Left click ── */
+ipcRenderer.on('ui-click', (_, { x, y }) => {
+  ripple(x, y, 'left');
+  clickCount++;
+  document.getElementById('v-clicks').textContent = clickCount;
+  setAction('LEFT CLICK', 'var(--green)');
+});
+
+/* ── Double click ── */
+ipcRenderer.on('ui-dblclick', (_, { x, y }) => {
+  ripple(x, y, 'double');
+  ripple(x, y, 'double'); // two ripples for double click feel
+  dblCount++;
+  document.getElementById('v-dbl').textContent = dblCount;
+  setAction('DOUBLE CLICK', 'var(--orange)');
+});
+
+/* ── Right click ── */
+ipcRenderer.on('ui-rclick', (_, { x, y }) => {
+  ripple(x, y, 'right');
+  setAction('RIGHT CLICK', 'var(--purple)');
+});
+
+/* ── Scroll ── */
+ipcRenderer.on('ui-scroll', (_, { direction }) => {
+  const sf = document.getElementById('scroll-flash');
+  sf.textContent = direction < 0 ? '↑' : '↓';
+  sf.classList.add('show');
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(() => sf.classList.remove('show'), 500);
+  setAction(direction < 0 ? 'SCROLL UP' : 'SCROLL DOWN', 'var(--cyan)');
+});
+
+/* ── Keyboard ── */
+document.addEventListener('keydown', e => {
+  if (e.key === 'q' || e.key === 'Q') window.close();
+  if (e.key === 'p' || e.key === 'P') {
+    paused = !paused;
+    document.getElementById('paused').classList.toggle('show', paused);
+    ipcRenderer.send('set-paused', paused);
+  }
+});
+</script>
+</body>
+</html>

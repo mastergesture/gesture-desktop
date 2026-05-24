@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8"/>
+<style>
+  * { margin:0; padding:0; }
+  body { background:#000; overflow:hidden; }
+  video { width:640px; height:480px; transform:scaleX(-1); display:block; }
+</style>
+</head>
+<body>
+<video id="video" autoplay playsinline muted></video>
+
+<script>
+/**
+ * worker.html — Background window
+ * Runs MediaPipe 24/7. Never minimized. Controls real mouse.
+ *
+ * GESTURES:
+ *  POINT  (1 finger)  = LEFT CLICK + move
+ *  PEACE  (2 fingers) = RIGHT CLICK
+ *  THREE  (3 fingers) = DOUBLE CLICK
+ *  OPEN   (4 fingers) = MOVE only
+ *  FIST               = DRAG
+ *  THUMB UP           = SCROLL UP
+ *  THUMB DOWN         = SCROLL DOWN
+ */
+
+const { ipcRenderer } = require('electron');
+const video = document.getElementById('video');
+
+const SMOOTH = 0.20;  // faster response so edges are easier to reach
+const MARGIN = 0.02;   // smaller margin = full screen reachable including taskbar
+
+let scrW = window.screen.width;
+let scrH = window.screen.height;  // full height including taskbar
+
+let rawX = scrW/2, rawY = scrH/2;
+let smX  = rawX,   smY  = rawY;
+
+let paused      = false;
+let pointLatch  = false;
+let threeLatch  = false;
+let peaceLatch  = false;
+let fistHeld    = false;
+let scrollLatch = false;
+
+let frameCount = 0, fps = 0, fpsTimer = Date.now();
+
+const d2 = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
+
+function classify(lm) {
+  const iU = lm[8].y  < lm[6].y;
+  const mU = lm[12].y < lm[10].y;
+  const rU = lm[16].y < lm[14].y;
+  const pU = lm[20].y < lm[18].y;
+  const fingersUp = [iU,mU,rU,pU].filter(Boolean).length;
+  const pd = d2(lm[4], lm[8]);
+  const tUp   = lm[4].y < lm[2].y - 0.06 && !iU && !mU && !rU && !pU;
+  const tDown = lm[4].y > lm[2].y + 0.06 && !iU && !mU && !rU && !pU;
+
+  let gesture = 'IDLE';
+  if      (!iU&&!mU&&!rU&&!pU&&!tUp&&!tDown) gesture = 'FIST';
+  else if (tUp)                                gesture = 'THUMB_UP';
+  else if (tDown)                              gesture = 'THUMB_DOWN';
+  else if (iU&&mU&&rU&&pU)                    gesture = 'OPEN';
+  else if (iU&&mU&&rU&&!pU)                   gesture = 'THREE';
+  else if (iU&&mU&&!rU&&!pU)                  gesture = 'PEACE';
+  else if (iU&&!mU&&!rU&&!pU)                 gesture = 'POINT';
+
+  return { gesture, fingersUp, pinchDist: pd };
+}
+
+function handToScreen(lm) {
+  // Use palm center (avg of wrist + middle MCP) for stable full-range mapping
+  let rx = 1 - (lm[0].x + lm[9].x) / 2;
+  let ry =     (lm[0].y + lm[9].y) / 2;
+  // Very small margin — hand can reach all edges including taskbar
+  rx = Math.max(0, Math.min(1, (rx - MARGIN) / (1 - 2 * MARGIN)));
+  ry = Math.max(0, Math.min(1, (ry - MARGIN) / (1 - 2 * MARGIN)));
+  // Map to FULL screen including taskbar
+  return { x: rx * scrW, y: ry * scrH };
+}
+
+function onResults(res) {
+  frameCount++;
+  const now = Date.now();
+  if (now - fpsTimer >= 1000) {
+    fps = frameCount; frameCount = 0; fpsTimer = now;
+  }
+
+  if (!res.multiHandLandmarks || !res.multiHandLandmarks.length) {
+    if (fistHeld) { ipcRenderer.send('hand-up'); fistHeld = false; }
+    pointLatch = false; threeLatch = false;
+    peaceLatch = false; scrollLatch = false;
+    ipcRenderer.send('hand-data', { handOn:false, gesture:'NONE', fps, fingersUp:0, pinchDist:0, conf:0 });
+    return;
+  }
+
+  if (paused) return;
+
+  const lm   = res.multiHandLandmarks[0];
+  const conf = res.multiHandedness?.[0]?.score ?? 0;
+  const { gesture, fingersUp, pinchDist } = classify(lm);
+  const pos  = handToScreen(lm);
+
+  rawX = pos.x; rawY = pos.y;
+  smX += (rawX - smX) * SMOOTH;
+  smY += (rawY - smY) * SMOOTH;
+  const sx = Math.round(smX), sy = Math.round(smY);
+
+  // Always move mouse
+  ipcRenderer.send('hand-move', { x: sx, y: sy });
+
+  // Send display data
+  ipcRenderer.send('hand-data', { handOn:true, gesture, fps, fingersUp, pinchDist, conf, x:sx, y:sy });
+
+  // POINT → left click
+  if (gesture === 'POINT') {
+    if (!pointLatch) { pointLatch = true; ipcRenderer.send('hand-click', { x:sx, y:sy }); }
+  } else { pointLatch = false; }
+
+  // THREE → double click
+  if (gesture === 'THREE') {
+    if (!threeLatch) { threeLatch = true; ipcRenderer.send('hand-dblclick', { x:sx, y:sy }); }
+  } else { threeLatch = false; }
+
+  // PEACE → right click
+  if (gesture === 'PEACE') {
+    if (!peaceLatch) { peaceLatch = true; ipcRenderer.send('hand-rclick', { x:sx, y:sy }); }
+  } else { peaceLatch = false; }
+
+  // FIST → drag
+  if (gesture === 'FIST') {
+    if (!fistHeld) { fistHeld = true; ipcRenderer.send('hand-down', { x:sx, y:sy }); }
+    ipcRenderer.send('hand-move', { x:sx, y:sy });
+  } else {
+    if (fistHeld) { fistHeld = false; ipcRenderer.send('hand-up'); }
+  }
+
+  // SCROLL
+  if (gesture === 'THUMB_UP' && !scrollLatch) {
+    scrollLatch = true; ipcRenderer.send('hand-scroll', { direction:-1 });
+  } else if (gesture === 'THUMB_DOWN' && !scrollLatch) {
+    scrollLatch = true; ipcRenderer.send('hand-scroll', { direction:1 });
+  }
+  if (gesture !== 'THUMB_UP' && gesture !== 'THUMB_DOWN') scrollLatch = false;
+}
+
+ipcRenderer.on('set-paused', (_, p) => {
+  paused = p;
+  if (!p) {
+    pointLatch=false; threeLatch=false; peaceLatch=false; scrollLatch=false;
+    if (fistHeld) { ipcRenderer.send('hand-up'); fistHeld=false; }
+  }
+});
+
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = res; s.onerror = rej;
+    document.head.appendChild(s);
+  });
+}
+
+async function start() {
+  try {
+    // Request camera permission explicitly first
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width:640, height:480, facingMode:'user' }
+    });
+    video.srcObject = stream;
+    await new Promise(r => (video.onloadedmetadata = r));
+    video.play();
+
+    // Now load MediaPipe after camera is confirmed working
+    await loadScript('./node_modules/@mediapipe/camera_utils/camera_utils.js');
+    await loadScript('./node_modules/@mediapipe/hands/hands.js');
+
+    const hands = new Hands({
+      locateFile: f => `./node_modules/@mediapipe/hands/${f}`
+    });
+    hands.setOptions({
+      maxNumHands:            1,
+      modelComplexity:        1,
+      minDetectionConfidence: 0.70,
+      minTrackingConfidence:  0.55,
+    });
+    hands.onResults(onResults);
+
+    const cam = new Camera(video, {
+      onFrame: async () => { await hands.send({ image: video }); },
+      width: 640, height: 480
+    });
+    await cam.start();
+
+    console.log('[WORKER] Camera + MediaPipe ready');
+
+  } catch (err) {
+    console.error('[WORKER] Error:', err.message);
+    ipcRenderer.send('hand-data', {
+      handOn:false, gesture:'CAM ERROR: '+err.message,
+      fps:0, fingersUp:0, pinchDist:0, conf:0
+    });
+  }
+}
+
+start();
+</script>
+</body>
+</html>

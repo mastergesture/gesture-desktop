@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<title>Gesture Mouse</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&display=swap');
+
+*,*::before,*::after { box-sizing:border-box; margin:0; padding:0; }
+
+:root {
+  --cyan:   #00f5ff;
+  --green:  #39ff14;
+  --orange: #ff6b00;
+  --purple: #c400ff;
+  --dark:   #030b10;
+}
+
+html, body {
+  width:100%; height:100%;
+  background: var(--dark);
+  font-family: 'Share Tech Mono', monospace;
+  overflow: hidden;
+  user-select: none;
+  cursor: none;
+}
+
+/* scanlines */
+body::after {
+  content:''; position:fixed; inset:0; z-index:9000; pointer-events:none;
+  background: repeating-linear-gradient(
+    0deg, transparent, transparent 2px,
+    rgba(0,0,0,.08) 2px, rgba(0,0,0,.08) 4px
+  );
+}
+
+/* grid */
+.grid {
+  position:fixed; inset:0; z-index:0; pointer-events:none;
+  background-image:
+    linear-gradient(rgba(0,245,255,.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0,245,255,.03) 1px, transparent 1px);
+  background-size: 52px 52px;
+}
+
+/* ── CURSOR ── */
+#cur {
+  position:fixed; z-index:9999; pointer-events:none;
+  width:28px; height:28px; border-radius:50%;
+  outline: 2px solid var(--cyan);
+  transform: translate(-50%,-50%);
+  box-shadow: 0 0 12px var(--cyan);
+  transition: outline-color .1s, width .1s, height .1s, box-shadow .1s;
+  will-change: left, top;
+}
+#cur-dot {
+  position:fixed; z-index:9999; pointer-events:none;
+  width:4px; height:4px;
+  background: var(--cyan); border-radius:50%;
+  transform: translate(-50%,-50%);
+  box-shadow: 0 0 6px var(--cyan);
+  will-change: left, top;
+}
+#cur.pinch { outline-color:var(--green);  width:13px; height:13px; box-shadow:0 0 22px var(--green); }
+#cur.fist  { outline-color:var(--orange); width:46px; height:46px; box-shadow:0 0 22px var(--orange); }
+#cur.peace { outline-color:var(--purple); box-shadow:0 0 16px var(--purple); }
+
+/* ── CAMERA PANEL ── */
+#cam-wrap {
+  position:fixed; bottom:20px; right:20px; z-index:8000;
+  width:240px; height:180px;
+  border-radius:6px; overflow:hidden;
+  box-shadow: 0 4px 30px rgba(0,0,0,.7);
+}
+#cam-label {
+  position:absolute; top:6px; left:8px; z-index:3;
+  font-size:8px; letter-spacing:2px;
+  color:var(--cyan); text-shadow:0 0 8px var(--cyan);
+}
+video {
+  width:100%; height:100%;
+  object-fit:cover; transform:scaleX(-1);
+  opacity:.88; display:block;
+}
+#ov {
+  position:absolute; inset:0;
+  width:100%; height:100%;
+  transform:scaleX(-1);
+}
+
+/* ── DEBUG SKELETON ── */
+#dbg {
+  position:fixed; inset:0; z-index:100; pointer-events:none;
+  width:100%; height:100%;
+  opacity:0; transition:opacity .3s;
+}
+body.debug #dbg { opacity:1; }
+
+/* ── HUD ── */
+.hud {
+  position:fixed; z-index:5000;
+  background: rgba(3,11,16,.92);
+  backdrop-filter: blur(10px);
+  padding: 14px 18px; border-radius:4px;
+  box-shadow: 0 8px 40px rgba(0,0,0,.6);
+}
+.htitle {
+  font-family:'Orbitron',sans-serif;
+  font-size:9px; letter-spacing:3px;
+  color:var(--cyan); text-shadow:0 0 8px var(--cyan);
+  text-transform:uppercase; margin-bottom:10px;
+}
+.hrow { display:flex; justify-content:space-between; gap:20px; font-size:10px; margin:3px 0; }
+.hl { color:#1e4450; }
+.hv { color:var(--cyan); min-width:64px; text-align:right; }
+
+#hud-l { top:20px; left:20px; min-width:205px; }
+#hud-r { top:20px; right:20px; min-width:185px; }
+
+#gest-name {
+  font-family:'Orbitron',sans-serif;
+  font-size:20px; font-weight:900;
+  color:var(--green); letter-spacing:2px;
+  text-shadow:0 0 16px var(--green);
+  margin:6px 0 4px; min-height:28px;
+  transition: color .12s, text-shadow .12s;
+}
+.fps-bg   { background:rgba(0,245,255,.06); height:3px; border-radius:2px; overflow:hidden; margin-top:5px; }
+.fps-fill { height:100%; background:var(--cyan); border-radius:2px; transition:width .1s; box-shadow:0 0 5px var(--cyan); }
+
+/* ── STATUS ── */
+#status {
+  position:fixed; bottom:20px; left:20px; z-index:8000;
+  font-size:10px; letter-spacing:2px;
+  display:flex; align-items:center; gap:8px;
+}
+.sdot { width:7px; height:7px; border-radius:50%; background:#ff2020; animation:blink 1s infinite; }
+.sdot.on { background:var(--green); animation:none; box-shadow:0 0 8px var(--green); }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:.15} }
+
+/* ── HINTS ── */
+#hints {
+  position:fixed; bottom:20px; left:50%; transform:translateX(-50%);
+  z-index:8000; font-size:9px; letter-spacing:1px;
+  color:#162830; text-align:center; white-space:nowrap;
+}
+
+/* ── RIPPLE ── */
+.ripple {
+  position:fixed; border-radius:50%; pointer-events:none; z-index:9998;
+  outline: 2px solid var(--green);
+  transform: translate(-50%,-50%) scale(0);
+  animation: rip .45s ease-out forwards;
+}
+.ripple.right { outline-color: var(--purple); }
+@keyframes rip { to { transform:translate(-50%,-50%) scale(5); opacity:0; } }
+
+/* ── SCROLL FLASH ── */
+#scroll-flash {
+  position:fixed; top:50%; left:50%; transform:translate(-50%,-50%);
+  z-index:9997; pointer-events:none;
+  font-family:'Orbitron',sans-serif; font-size:40px; font-weight:900;
+  color:var(--cyan); text-shadow:0 0 30px var(--cyan);
+  opacity:0; transition:opacity .15s;
+}
+#scroll-flash.show { opacity:1; }
+
+/* ── PAUSED ── */
+#paused {
+  position:fixed; inset:0; z-index:9500; pointer-events:none;
+  display:none; align-items:center; justify-content:center;
+}
+#paused.show { display:flex; }
+#paused span {
+  font-family:'Orbitron',sans-serif; font-size:28px; font-weight:900;
+  color:var(--orange); text-shadow:0 0 30px var(--orange); letter-spacing:6px;
+}
+
+/* ── GESTURE GUIDE ── */
+#guide {
+  position:fixed; top:50%; left:50%; transform:translate(-50%,-50%);
+  z-index:50; pointer-events:none;
+  display:grid; grid-template-columns:repeat(3,1fr); gap:28px;
+}
+.gc { text-align:center; }
+.gc .gi { font-size:38px; margin-bottom:6px; }
+.gc .gn { font-family:'Orbitron',sans-serif; font-size:8px; letter-spacing:2px; color:var(--cyan); margin-bottom:2px; }
+.gc .gd { font-size:8px; color:#1e4450; letter-spacing:1px; }
+
+/* ── LOADING ── */
+#loading {
+  position:fixed; inset:0; z-index:99000; background:var(--dark);
+  display:flex; flex-direction:column;
+  align-items:center; justify-content:center; gap:16px;
+  transition: opacity .6s;
+}
+#loading h1 {
+  font-family:'Orbitron',sans-serif; font-size:28px; letter-spacing:6px;
+  color:var(--cyan); text-shadow:0 0 28px var(--cyan);
+}
+.lsub { font-size:9px; letter-spacing:3px; color:#1a4048; margin-top:-8px; }
+.lbar-w { width:260px; height:2px; background:rgba(0,245,255,.08); border-radius:2px; overflow:hidden; }
+.lbar   { height:100%; background:var(--cyan); width:0; transition:width .25s; box-shadow:0 0 8px var(--cyan); }
+#lmsg   { font-size:10px; letter-spacing:2px; color:#1a4048; }
+</style>
+</head>
+<body>
+
+<div class="grid"></div>
+
+<!-- Loading -->
+<div id="loading">
+  <h1>GESTURE MOUSE</h1>
+  <p class="lsub">Node.js · Electron · Offline</p>
+  <div class="lbar-w"><div class="lbar" id="lbar"></div></div>
+  <div id="lmsg">STARTING…</div>
+</div>
+
+<!-- Cursor -->
+<div id="cur"></div>
+<div id="cur-dot"></div>
+
+<!-- Skeleton debug -->
+<canvas id="dbg"></canvas>
+
+<!-- HUD left -->
+<div class="hud" id="hud-l">
+  <div class="htitle">TELEMETRY</div>
+  <div class="hrow"><span class="hl">TRACK FPS</span><span class="hv" id="v-fps">--</span></div>
+  <div class="fps-bg"><div class="fps-fill" id="fps-fill" style="width:0%"></div></div>
+  <div class="hrow" style="margin-top:8px"><span class="hl">RENDER FPS</span><span class="hv" id="v-rfps">--</span></div>
+  <div class="hrow"><span class="hl">SCREEN X</span><span class="hv" id="v-x">--</span></div>
+  <div class="hrow"><span class="hl">SCREEN Y</span><span class="hv" id="v-y">--</span></div>
+  <div class="hrow"><span class="hl">SMOOTHING</span><span class="hv" id="v-sm">MEDIUM</span></div>
+  <div class="hrow"><span class="hl">CONFIDENCE</span><span class="hv" id="v-conf">--</span></div>
+</div>
+
+<!-- HUD right -->
+<div class="hud" id="hud-r">
+  <div class="htitle">GESTURE</div>
+  <div id="gest-name">NONE</div>
+  <div class="hrow"><span class="hl">FINGERS UP</span><span class="hv" id="v-fin">--</span></div>
+  <div class="hrow"><span class="hl">PINCH DIST</span><span class="hv" id="v-pd">--</span></div>
+  <div class="hrow"><span class="hl">ACTION</span><span class="hv" id="v-act" style="color:var(--green)">IDLE</span></div>
+</div>
+
+<!-- Camera -->
+<div id="cam-wrap">
+  <div id="cam-label">◉ LIVE CAM</div>
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="ov"></canvas>
+</div>
+
+<!-- Gesture guide -->
+<div id="guide">
+  <div class="gc"><div class="gi">🖐️</div><div class="gn">OPEN</div><div class="gd">Move mouse</div></div>
+  <div class="gc"><div class="gi">🤏</div><div class="gn">PINCH</div><div class="gd">Left click</div></div>
+  <div class="gc"><div class="gi">✌️</div><div class="gn">PEACE</div><div class="gd">Right click</div></div>
+  <div class="gc"><div class="gi">👊</div><div class="gn">FIST</div><div class="gd">Hold & drag</div></div>
+  <div class="gc"><div class="gi">👍</div><div class="gn">THUMB UP</div><div class="gd">Scroll up</div></div>
+  <div class="gc"><div class="gi">👎</div><div class="gn">THUMB DOWN</div><div class="gd">Scroll down</div></div>
+</div>
+
+<!-- Scroll flash -->
+<div id="scroll-flash">↑</div>
+
+<!-- Paused -->
+<div id="paused"><span>⏸ PAUSED</span></div>
+
+<!-- Status -->
+<div id="status">
+  <div class="sdot" id="sdot"></div>
+  <span id="stxt">STARTING CAMERA…</span>
+</div>
+
+<!-- Hints -->
+<div id="hints">[ P ] PAUSE &nbsp;·&nbsp; [ D ] SKELETON &nbsp;·&nbsp; [ + / - ] SMOOTHING &nbsp;·&nbsp; [ Q ] QUIT</div>
+
+<script>
+const { ipcRenderer } = require('electron');
+const path = require('path');
+
+// DOM
+const video       = document.getElementById('video');
+const ovCvs       = document.getElementById('ov');
+const dbgCvs      = document.getElementById('dbg');
+const cur         = document.getElementById('cur');
+const curDot      = document.getElementById('cur-dot');
+const lbar        = document.getElementById('lbar');
+const lmsg        = document.getElementById('lmsg');
+const loading     = document.getElementById('loading');
+const scrollFlash = document.getElementById('scroll-flash');
+const octx        = ovCvs.getContext('2d');
+const dctx        = dbgCvs.getContext('2d');
+
+// Real screen size
+let SCR_W = window.screen.width;
+let SCR_H = window.screen.height;
+ipcRenderer.invoke('get-screen-size').then(s => { SCR_W=s.width; SCR_H=s.height; });
+
+// Smoothing
+const SM   = { low:0.35, medium:0.16, high:0.07 };
+let smMode = 'medium', SMOOTH = SM[smMode], VIS = 0.22;
+
+// Position state — 3 layers
+let rawX=SCR_W/2, rawY=SCR_H/2;   // raw hand → real screen coords
+let smX=rawX,     smY=rawY;        // smoothed real screen coords
+let visX=innerWidth/2, visY=innerHeight/2; // visual cursor in this window
+
+// App state
+let gesture='NONE', pinchDist=0, fingersUp=0, handConf=0, handOn=false, paused=false;
+let pinchLatch=false, peaceLatch=false, fistHeld=false, scrollLatch=false;
+let scrollTimer=null, actionTimer=null;
+
+// FPS
+let tF=0,tFPS=0,tL=performance.now();
+let rF=0,rFPS=0,rL=performance.now();
+
+// Resize canvases
+function resize(){
+  dbgCvs.width=innerWidth; dbgCvs.height=innerHeight;
+  const cw=document.getElementById('cam-wrap');
+  ovCvs.width=cw.clientWidth; ovCvs.height=cw.clientHeight;
+}
+window.addEventListener('resize',resize); resize();
+
+// Skeleton connections
+const CONN=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const d2=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+
+// Classify gesture
+function classify(lm){
+  const iU=lm[8].y<lm[6].y, mU=lm[12].y<lm[10].y;
+  const rU=lm[16].y<lm[14].y, pU=lm[20].y<lm[18].y;
+  fingersUp=[iU,mU,rU,pU].filter(Boolean).length;
+  pinchDist=d2(lm[4],lm[8]);
+  const tUp  =lm[4].y<lm[2].y-0.05&&!iU&&!mU&&!rU&&!pU;
+  const tDown=lm[4].y>lm[2].y+0.05&&!iU&&!mU&&!rU&&!pU;
+  if(pinchDist<0.065)                   return 'PINCH';
+  if(!iU&&!mU&&!rU&&!pU&&!tUp&&!tDown) return 'FIST';
+  if(tUp)                               return 'THUMB UP';
+  if(tDown)                             return 'THUMB DOWN';
+  if(iU&&mU&&rU&&pU)                   return 'OPEN';
+  if(iU&&mU&&!rU&&!pU)                 return 'PEACE';
+  if(iU&&!mU&&!rU&&!pU)                return 'POINT';
+  return 'IDLE';
+}
+
+// Hand → real screen coords
+function handToScreen(lm){
+  const M=0.10;
+  let rx=1-(lm[8].x+lm[12].x)/2;
+  let ry=(lm[8].y+lm[12].y)/2;
+  rx=Math.max(0,Math.min(1,(rx-M)/(1-2*M)));
+  ry=Math.max(0,Math.min(1,(ry-M)/(1-2*M)));
+  return { x:rx*SCR_W, y:ry*SCR_H };
+}
+
+// Real screen → this preview window
+function toPreview(sx,sy){
+  return { x:(sx/SCR_W)*innerWidth, y:(sy/SCR_H)*innerHeight };
+}
+
+// Draw skeleton on small camera
+function drawOverlay(lm){
+  const W=ovCvs.width,H=ovCvs.height;
+  octx.clearRect(0,0,W,H);
+  octx.strokeStyle='rgba(0,245,255,.5)'; octx.lineWidth=1.2;
+  CONN.forEach(([a,b])=>{
+    octx.beginPath();
+    octx.moveTo((1-lm[a].x)*W,lm[a].y*H);
+    octx.lineTo((1-lm[b].x)*W,lm[b].y*H);
+    octx.stroke();
+  });
+  lm.forEach((p,i)=>{
+    const t=[4,8,12,16,20].includes(i);
+    octx.beginPath(); octx.arc((1-p.x)*W,p.y*H,t?4:2,0,Math.PI*2);
+    octx.fillStyle=t?'#39ff14':'rgba(0,245,255,.8)'; octx.fill();
+  });
+}
+
+// Draw skeleton debug full screen
+function drawDebug(lm){
+  const W=dbgCvs.width,H=dbgCvs.height;
+  dctx.clearRect(0,0,W,H);
+  dctx.strokeStyle='rgba(0,245,255,.15)'; dctx.lineWidth=2;
+  CONN.forEach(([a,b])=>{
+    dctx.beginPath();
+    dctx.moveTo((1-lm[a].x)*W,lm[a].y*H);
+    dctx.lineTo((1-lm[b].x)*W,lm[b].y*H);
+    dctx.stroke();
+  });
+  lm.forEach((p,i)=>{
+    const t=[4,8,12,16,20].includes(i);
+    dctx.beginPath(); dctx.arc((1-p.x)*W,p.y*H,t?9:4,0,Math.PI*2);
+    dctx.fillStyle=t?'rgba(57,255,20,.6)':'rgba(0,245,255,.28)'; dctx.fill();
+  });
+}
+
+// Ripple
+function ripple(sx,sy,right=false){
+  const p=toPreview(sx,sy);
+  const el=document.createElement('div');
+  el.className='ripple'+(right?' right':'');
+  el.style.cssText=`left:${p.x}px;top:${p.y}px;width:34px;height:34px;`;
+  document.body.appendChild(el);
+  setTimeout(()=>el.remove(),500);
+}
+
+// Action label
+function setAction(txt){
+  const el=document.getElementById('v-act');
+  el.textContent=txt;
+  el.style.color=txt.includes('RIGHT')?'var(--purple)':txt.includes('SCROLL')?'var(--cyan)':'var(--green)';
+  clearTimeout(actionTimer);
+  actionTimer=setTimeout(()=>{ el.textContent='IDLE'; el.style.color='var(--green)'; },900);
+}
+
+// Cursor ring
+function setCursor(g){
+  cur.classList.remove('pinch','fist','peace');
+  if(g==='PINCH') cur.classList.add('pinch');
+  else if(g==='FIST') cur.classList.add('fist');
+  else if(g==='PEACE') cur.classList.add('peace');
+}
+
+const GC={PINCH:'#39ff14',FIST:'#ff6b00',PEACE:'#c400ff',OPEN:'#00f5ff',POINT:'#00f5ff','THUMB UP':'#00f5ff','THUMB DOWN':'#00f5ff',IDLE:'#1e4450',NONE:'#1e4450'};
+
+// MediaPipe results
+function onResults(res){
+  tF++; const now=performance.now();
+  if(now-tL>=1000){
+    tFPS=tF;tF=0;tL=now;
+    document.getElementById('v-fps').textContent=tFPS+' Hz';
+    document.getElementById('fps-fill').style.width=Math.min(tFPS/60*100,100)+'%';
+  }
+  octx.clearRect(0,0,ovCvs.width,ovCvs.height);
+  if(document.body.classList.contains('debug')) dctx.clearRect(0,0,dbgCvs.width,dbgCvs.height);
+
+  if(!res.multiHandLandmarks||!res.multiHandLandmarks.length){
+    handOn=false;
+    document.getElementById('sdot').classList.remove('on');
+    document.getElementById('stxt').textContent='NO HAND DETECTED';
+    document.getElementById('v-conf').textContent='--';
+    if(fistHeld){ ipcRenderer.send('mouse-up'); fistHeld=false; }
+    pinchLatch=false; peaceLatch=false; scrollLatch=false;
+    return;
+  }
+
+  handOn=true;
+  document.getElementById('sdot').classList.add('on');
+  document.getElementById('stxt').textContent='TRACKING ACTIVE';
+  if(paused) return;
+
+  const lm=res.multiHandLandmarks[0];
+  handConf=res.multiHandedness?.[0]?.score??0;
+  drawOverlay(lm);
+  if(document.body.classList.contains('debug')) drawDebug(lm);
+
+  gesture=classify(lm); setCursor(gesture);
+  const pos=handToScreen(lm); rawX=pos.x; rawY=pos.y;
+
+  // HUD update
+  document.getElementById('gest-name').textContent=gesture;
+  document.getElementById('v-conf').textContent=(handConf*100).toFixed(0)+'%';
+  document.getElementById('v-fin').textContent=fingersUp+'/4';
+  document.getElementById('v-pd').textContent=(pinchDist*100).toFixed(1)+'%';
+  const col=GC[gesture]||'#1e4450';
+  document.getElementById('gest-name').style.color=col;
+  document.getElementById('gest-name').style.textShadow=`0 0 16px ${col}`;
+
+  // PINCH → left click
+  if(gesture==='PINCH'&&!pinchLatch){
+    pinchLatch=true; ripple(smX,smY);
+    ipcRenderer.send('mouse-click',{x:smX,y:smY});
+    setAction('LEFT CLICK');
+  }
+  if(gesture!=='PINCH') pinchLatch=false;
+
+  // PEACE → right click
+  if(gesture==='PEACE'&&!peaceLatch){
+    peaceLatch=true; ripple(smX,smY,true);
+    ipcRenderer.send('mouse-right-click',{x:smX,y:smY});
+    setAction('RIGHT CLICK');
+  }
+  if(gesture!=='PEACE') peaceLatch=false;
+
+  // FIST → hold & drag
+  if(gesture==='FIST'){
+    if(!fistHeld){ fistHeld=true; ipcRenderer.send('mouse-down',{x:smX,y:smY}); setAction('HOLDING'); }
+    else { ipcRenderer.send('mouse-move',{x:smX,y:smY}); }
+  } else {
+    if(fistHeld){ fistHeld=false; ipcRenderer.send('mouse-up'); }
+  }
+
+  // THUMB UP → scroll up
+  if(gesture==='THUMB UP'&&!scrollLatch){
+    scrollLatch=true;
+    ipcRenderer.send('mouse-scroll',{direction:-1});
+    scrollFlash.textContent='↑'; scrollFlash.classList.add('show');
+    clearTimeout(scrollTimer); scrollTimer=setTimeout(()=>scrollFlash.classList.remove('show'),500);
+    setAction('SCROLL UP');
+  }
+  // THUMB DOWN → scroll down
+  else if(gesture==='THUMB DOWN'&&!scrollLatch){
+    scrollLatch=true;
+    ipcRenderer.send('mouse-scroll',{direction:1});
+    scrollFlash.textContent='↓'; scrollFlash.classList.add('show');
+    clearTimeout(scrollTimer); scrollTimer=setTimeout(()=>scrollFlash.classList.remove('show'),500);
+    setAction('SCROLL DOWN');
+  }
+  if(gesture!=='THUMB UP'&&gesture!=='THUMB DOWN') scrollLatch=false;
+}
+
+// Render loop — smooth cursor
+function renderLoop(){
+  requestAnimationFrame(renderLoop);
+  rF++; const now=performance.now();
+  if(now-rL>=1000){ rFPS=rF;rF=0;rL=now;document.getElementById('v-rfps').textContent=rFPS+' Hz'; }
+
+  if(handOn&&!paused){
+    smX+=(rawX-smX)*SMOOTH;
+    smY+=(rawY-smY)*SMOOTH;
+    ipcRenderer.send('mouse-move',{x:Math.round(smX),y:Math.round(smY)});
+  }
+
+  const pv=toPreview(smX,smY);
+  visX+=(pv.x-visX)*VIS; visY+=(pv.y-visY)*VIS;
+  cur.style.left=visX+'px'; cur.style.top=visY+'px';
+  curDot.style.left=visX+'px'; curDot.style.top=visY+'px';
+
+  document.getElementById('v-x').textContent=Math.round(smX)+'px';
+  document.getElementById('v-y').textContent=Math.round(smY)+'px';
+  document.getElementById('v-sm').textContent=smMode.toUpperCase();
+}
+renderLoop();
+
+// Keyboard
+document.addEventListener('keydown',e=>{
+  if(e.key==='q'||e.key==='Q') window.close();
+  if(e.key==='p'||e.key==='P'){
+    paused=!paused;
+    document.getElementById('paused').classList.toggle('show',paused);
+    if(fistHeld&&paused){ ipcRenderer.send('mouse-up'); fistHeld=false; }
+  }
+  if(e.key==='d'||e.key==='D') document.body.classList.toggle('debug');
+  const m=['low','medium','high'];
+  if(e.key==='+'||e.key==='='){smMode=m[(m.indexOf(smMode)+1)%m.length];SMOOTH=SM[smMode];}
+  if(e.key==='-'||e.key==='_'){smMode=m[(m.indexOf(smMode)+m.length-1)%m.length];SMOOTH=SM[smMode];}
+});
+
+// Init MediaPipe from local node_modules (offline)
+async function init(){
+  const steps=[[15,'LOADING MEDIAPIPE…'],[35,'INITIALIZING HANDS…'],[55,'STARTING CAMERA…'],[75,'WARMING UP…'],[90,'ALMOST READY…']];
+  let si=0;
+  const tick=setInterval(()=>{
+    if(si<steps.length){ lbar.style.width=steps[si][0]+'%'; lmsg.textContent=steps[si][1]; si++; }
+    else clearInterval(tick);
+  },350);
+
+  try{
+    // Load MediaPipe from local node_modules — works offline
+    await loadScript('./node_modules/@mediapipe/camera_utils/camera_utils.js');
+    await loadScript('./node_modules/@mediapipe/hands/hands.js');
+
+    const hands=new Hands({
+      locateFile: f => `./node_modules/@mediapipe/hands/${f}`
+    });
+    hands.setOptions({
+      maxNumHands:1, modelComplexity:1,
+      minDetectionConfidence:.72, minTrackingConfidence:.60
+    });
+    hands.onResults(onResults);
+
+    const stream=await navigator.mediaDevices.getUserMedia({
+      video:{ width:640, height:480, facingMode:'user' }
+    });
+    video.srcObject=stream;
+    await new Promise(r=>(video.onloadedmetadata=r));
+    video.play();
+
+    const cam=new Camera(video,{
+      onFrame:async()=>{ await hands.send({image:video}); },
+      width:640, height:480
+    });
+    await cam.start();
+
+    clearInterval(tick);
+    lbar.style.width='100%'; lmsg.textContent='GESTURE MOUSE ONLINE';
+    setTimeout(()=>{ loading.style.opacity='0'; setTimeout(()=>loading.style.display='none',700); },600);
+
+  } catch(err){
+    clearInterval(tick);
+    lmsg.textContent='ERROR: '+err.message;
+    lbar.style.background='#ff2050'; lbar.style.width='100%';
+    console.error(err);
+  }
+}
+
+function loadScript(src){
+  return new Promise((resolve,reject)=>{
+    const s=document.createElement('script');
+    s.src=src; s.onload=resolve; s.onerror=reject;
+    document.head.appendChild(s);
+  });
+}
+
+init();
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "name": "gesture-desktop",
+  "version": "1.0.0",
+  "description": "Hand Gesture Mouse - Real Windows cursor, works minimized",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "electron": "^28.0.0",
+    "@nut-tree-fork/nut-js": "^4.2.0",
+    "@mediapipe/hands": "^0.4.1675469240",
+    "@mediapipe/camera_utils": "^0.3.1675466862"
+  }
+}
